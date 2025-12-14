@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
 
+"""
+this is a ui for ecu-simulator
+you have to init a can-socket first
+
+there are a few options:
+-v: verbose
+-l: loglevel
+-h: this help
+"""
+
+
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import glob
@@ -10,9 +21,24 @@ from random import randint
 from datetime import datetime
 import threading
 import logging as log
+import time
 
 import can
 from can.bus import BusState
+
+import ecuSimulator as ecusim
+
+__version__ = "0.1.0"
+
+emu_ecu_can_id = 0x7e8
+
+class globs:
+    mil_on = 0
+    confirmed_DTCs = 2
+    dtcs = [0xc158, 0x0001]
+    continue_mode = 0
+    vinpos=0
+
 
 class Application(tk.Frame):
 	def __init__(self, master=None):
@@ -207,7 +233,7 @@ class Application(tk.Frame):
 			messagebox.showwarning(message="CAN interface is not available or selected")
 			return
 
-		self.bus = can.interface.Bus(bustype='socketcan', channel=self.can_device_var.get())
+		self.bus = can.interface.Bus(interface='socketcan', channel=self.can_device_var.get())
 		if self.bus is None:
 			self.add_log('Bus {:s} cannot be connected'.format(self.can_device_var.get()))
 			return
@@ -281,35 +307,38 @@ class Application(tk.Frame):
 		pass
 
 	def service1(self, msg):
-		if msg.data[2] == 0x00:
+		pid = msg.data[2]
+		if pid == 0x00:
 			log.debug(">> Caps")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x06, 0x41, 0x00, 0x18, 0x3B, 0x80, 0x00],
 			  is_extended_id=False)
-			self.bus.send(msg)
-		elif msg.data[2] == 0x04:
+			self.bus.send(msg)    
+		elif pid == 0x01:   # added by rundekugel
+			ecusim.service1(self.bus, msg)
+		elif pid == 0x04:
 			log.debug(">> Calculated engine load")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x04, 0x20],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x05:
+		elif pid == 0x05:
 			log.debug(">> Engine coolant temperature")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x05, randint(88 + 40, 95 + 40)],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x0B:
+		elif pid == 0x0B:
 			log.debug(">> Intake manifold absolute pressure")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x04, 0x41, 0x0B, randint(10, 40)],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x0C:
+		elif pid == 0x0C:
 			log.debug(">> RPM")
 
 			if self.rpm_var_auto.get():
-				val = randint(self.rpm_var_min.get(), self.rpm_var_max.get())
+				val = int(randint(int(self.rpm_var_min.get()), int(self.rpm_var_max.get())))
 			else:
 				val = self.rpm_var.get()
 
@@ -317,11 +346,11 @@ class Application(tk.Frame):
 			valA = int(val / 256)
 			valB = int(val - valA*256)
 
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x04, 0x41, 0x0C, valA, valB],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x0D:
+		elif pid == 0x0D:
 			log.debug(">> Speed")
 
 			if self.speed_var_auto.get():
@@ -329,82 +358,119 @@ class Application(tk.Frame):
 			else:
 				val = self.speed_var.get()
 
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x0D, val],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x0F:
+		elif pid == 0x0F:
 			log.debug(">> Intake air temperature")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x0F, randint(60, 64)],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x10:
+		elif pid == 0x10:
 			log.debug(">> MAF air flow rate")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x04, 0x41, 0x10, 0x00, 0xFA],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x11:
+		elif pid == 0x11:
 			log.debug(">> Throttle position")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x11, randint(20, 60)],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		elif msg.data[2] == 0x33:
+		elif pid == 0x33:
 			log.debug(">> Absolute Barometric Pressure")
-			msg = can.Message(arbitration_id=0x7e8,
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
 			  data=[0x03, 0x41, 0x33, randint(20, 60)],
 			  is_extended_id=False)
 			self.bus.send(msg)
-		else:
-			self.add_log('Service 1, unknown PID=0x{:02x}'.format(msg.data[2]))
-
-	def service9(self, msg):
-		if msg.data[2] == 0x02:
-			log.debug(">> VIN code")
-			msg = can.Message(arbitration_id=0x7e8,
-			  data=[0x10, 0x14, 0x49, 0x02, 0x01, 0x33, 0x46, 0x41],
+		elif pid == 0x5c:
+			log.debug(">> Oil Temp.")
+			msg = can.Message(arbitration_id=emu_ecu_can_id,
+			  data=[0x03, 0x41, pid, randint(50, 105)],
 			  is_extended_id=False)
 			self.bus.send(msg)
+		else:
+			self.add_log('Service 1, unknown PID=0x{:02x}'.format(pid))
+
+	def service9(self, msg):
+		vin= b"1A2B3C4D5E6F7G8HZ"
+
+		if msg.data[0]==0x30:
+			log.debug(">> VIN code part2+3")
+			globs.continue_mode+=1
+			txmsg = can.Message(arbitration_id=emu_ecu_can_id,
+				data= [0x20+globs.continue_mode] +list(vin[globs.vinpos:globs.vinpos+7]),
+			is_extended_id=False)
+			globs.vinpos += len(msg.data[1:])
+			self.bus.send(txmsg)
+			globs.continue_mode+=1
+			txmsg = can.Message(arbitration_id=emu_ecu_can_id,
+				data= [0x20+globs.continue_mode] +list(vin[globs.vinpos:globs.vinpos+7]),
+			is_extended_id=False)
+			globs.vinpos += len(msg.data[1:])
+			self.bus.send(txmsg)
+			return 
+		if msg.data[2] == 0x00:
+			log.debug(">> VIN support")
+			txmsg = can.Message(arbitration_id=emu_ecu_can_id,
+			  data=[0x04, 0x14, 0x00, 0x42, 0x02, 0x00],
+			  is_extended_id=False)
+			self.bus.send(txmsg)
+			globs.vinpos=0
+			return			
+		if msg.data[2] in [0x02]:
+			log.debug(">> VIN code")
+			txmsg = can.Message(arbitration_id=emu_ecu_can_id,
+			  data=[0x10, 0x14, 0x49, 0x02, 0x01] +list(vin[globs.vinpos:globs.vinpos+3]),
+			  is_extended_id=False)
+			self.bus.send(txmsg)
+			globs.vinpos+=3
+			globs.continue_mode = 0
 			#
 			# XXX: Need to be designed and implemented correct handling for "continue" request:
 			# 7E0   [8]  30 00 00 00 00 00 00 00
 			#
-			# Right now we just sending all VIN code, i.e. without hand-shaking - that is not good
-			#
-			# Also, here hardcoded VIN of some unknown Ford and it need to be replaced with editable entry
-			#
-			msg = can.Message(arbitration_id=0x7e8,
-			  data=[0x21, 0x44, 0x50, 0x34, 0x46, 0x4A, 0x32, 0x42],
-			  is_extended_id=False)
-			self.bus.send(msg)
-			msg = can.Message(arbitration_id=0x7e8,
-			  data=[0x22, 0x4D, 0x31, 0x31, 0x33, 0x39, 0x31, 0x33],
-			  is_extended_id=False)
-			self.bus.send(msg)
+			return
+
 		else:
 			self.add_log('Service 9, unknown PID=0x{:02x}'.format(msg.data[2]))
 
 	def receive_all(self):
 		self.event.wait()
-
+			
 		while self.can_is_started:
 			msg = self.bus.recv(1)
 			# Just skip 'bad' messages
 			if msg is None:
 				continue
 
-			if msg.arbitration_id != 0x7df:
+			print(msg)
+			if msg.arbitration_id not in [0x7df, 0x7e0]:
 				self.add_log('Unknown Id 0x{:03x}'.format(msg.arbitration_id))
 				continue
-
-			if msg.data[1] == 0x01:
+			serviceid = msg.data[1]
+			if serviceid == 0x01:
 				self.service1(msg)
-			elif msg.data[1] == 0x09:
+			elif serviceid == 0x09:
+				self.service9(msg)
+			elif serviceid == 0x04:	# delete DTCs
+				ecusim.service4(self.bus, msg)
+			elif serviceid == 0x03:	# read DTCs
+				ecusim.service3(self.bus, msg)
+			elif serviceid == 0x07:	
+				ecusim.service7(self.bus, msg)
+			elif serviceid == 0x0a:	
+				ecusim.service10(self.bus, msg)
+			elif msg.arbitration_id == 0x7e0 and msg.data[0] == 0x30:	
 				self.service9(msg)
 			else:
 				self.add_log('Service {:d} is not supported'.format(msg.data[1]))
+
+def usage():
+	print(__doc__)
 
 if __name__ == "__main__":
 	try:
@@ -432,6 +498,9 @@ if __name__ == "__main__":
 	if not isinstance(numeric_level, int):
 		raise ValueError('Invalid log level: %s' % loglevel)
 	log.basicConfig(level=numeric_level)
+
+	ecusim.globs = globs
+	ecusim.emu_ecu_can_id = emu_ecu_can_id
 
 	window = tk.Tk()
 	window.title("ECU Simulator")
