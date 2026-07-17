@@ -226,7 +226,7 @@ class Application(tk.Frame):
 	def add_log(self, message):
 		self.logbox.configure(state='normal')
 		# Add timestamp to message
-		mpt = '{:%Y.%m.%d-%H:%M:%S.%f}: {:s}\n'.format(datetime.utcnow(), message)
+		mpt = '{:%Y.%m.%d-%H:%M:%S.%f}: {:s}\n'.format(datetime.now(datetime.timezone.utc), message)
 		self.logbox.insert(tk.END, mpt)
 		self.logbox.configure(state='disabled')
 		self.logbox.see(tk.END)
